@@ -1,0 +1,51 @@
+name: Build APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Unpack project
+        run: |
+          ZIP=$(ls *.zip 2>/dev/null | head -1)
+          [ -n "$ZIP" ] || { echo "::error::В корне репозитория нет zip-файла"; exit 1; }
+          mkdir -p _src
+          unzip -q -o "$ZIP" -d _src
+          PKG=$(find _src -name package.json -not -path '*/node_modules/*' | head -1)
+          [ -n "$PKG" ] || { echo "::error::В архиве нет package.json"; exit 1; }
+          echo "APP_DIR=$(dirname "$PKG")" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: |
+          cd "$APP_DIR"
+          npm install --legacy-peer-deps
+          npx expo install --fix -- --legacy-peer-deps
+      - name: Generate Android project
+        run: |
+          cd "$APP_DIR"
+          npx expo prebuild -p android --no-install --clean
+          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> android/gradle.properties
+          chmod +x android/gradlew
+      - name: Build release APK
+        run: |
+          cd "$APP_DIR/android"
+          ./gradlew assembleRelease --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp "$APP_DIR"/android/app/build/outputs/apk/release/*.apk out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeFit-apk
+          path: out/*.apk
+          if-no-files-found: error
